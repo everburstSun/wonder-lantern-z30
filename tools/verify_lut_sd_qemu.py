@@ -78,6 +78,7 @@ def main() -> int:
     args = parser.parse_args()
     sys.path.insert(0, str(args.qemu_root.resolve() / 'tools'))
     from display_session import Session
+    from replay_image import write_unlisted
     # Host load makes TCG throughput vary; give the boot a generous budget to
     # reach the InitTask checkpoint (input() uses run_to's 20 s default).
     original_run_to = Session.run_to
@@ -167,6 +168,7 @@ def main() -> int:
             assert read(address, len(old)) == old, edit['name']
             write(address, bytes.fromhex(edit['replacement_hex']))
             context['overlays'].append(dict(address=hex(address), name=edit['name']))
+        write_unlisted(write, image, report)
         size = len(stock)
         write(0x10020000 + size - 2, image[size - 2:])
         s.input(0x102355ee, [0xC182E688, 1])

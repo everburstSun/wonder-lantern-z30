@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from z30_extensions.build import build
 from z30_extensions.platform.z30_120 import BASE, SCATTER, sha256
 from z30_extensions.features.video.rotation import CONFIGURE, ORIENTATION_ROOT, ORIENTATION_STATE, VIDEO_MATRIX_OFFSET, POSE_MATRICES, EXPECTED_MATRIX
+from replay_image import write_unlisted
 from video_rot_fixture import parameters, object_bytes, OBJECT_SIZE, VIDEO_CONSTRUCTOR
 
 STACK, OBJECT, PARAM, RETURN = 0xC7A08000, 0xC7A10000, 0xC7A40000, BASE + 0xAC
@@ -74,6 +75,7 @@ def run_case(root, stock, image, report, patched, log_path):
                     write(remote, BASE + offset, replacement)
                     require(remote.memory(BASE + offset, len(replacement)) == replacement, 'Hook readback differs')
                     overlays.append({'address': hex(BASE + offset), 'length': len(replacement)})
+                write_unlisted(lambda address, data: write(remote, address, data), image, report)
                 append_start = len(stock.read_bytes()) - 2
                 tail = image[append_start:]
                 write(remote, BASE + append_start, tail)

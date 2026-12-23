@@ -41,6 +41,7 @@ def prepare(target):
 def verify(a):
  sys.path.insert(0,str(a.qemu_root.resolve()/'tools'))
  from display_session import Session
+ from replay_image import write_unlisted
  fixture=json.loads(a.fixture.read_text());report=json.loads(a.report.read_text());image=a.image.read_bytes();base=0x10020000
  s=Session(str(a.output_dir.resolve()));observations=[]
  def write(address,data):
@@ -54,6 +55,7 @@ def verify(a):
   for e in report['edits']:
    address=base+int(e['offset'],16);old=bytes.fromhex(e['expected_hex']);new=bytes.fromhex(e['replacement_hex']);assert s.remote.memory(address,len(old))==old;write(address,new)
    if 0x11f81c94<=address and address+len(old)<=0x12079eec:scatter.append((0xc1800000+address-0x11f81c94,old,new))
+  write_unlisted(write, image, report)
   size=(a.qemu_root/'.local/firmware/eg2090_0120a0.bi').stat().st_size;write(base+size-2,image[size-2:])
   s.input(0x102355ee,[0xc182e688,1]);s.run_for(2)
   for address,old,new in scatter:

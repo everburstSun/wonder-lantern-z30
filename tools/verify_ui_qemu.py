@@ -36,6 +36,7 @@ def main():
     sys.path.insert(0, str(a.qemu_root.resolve() / 'tools'))
     from display_session import Session
     from display_session import png_from_ppm
+    from replay_image import write_unlisted
     report = json.loads(a.report.read_text())
     image = a.image.read_bytes()
     base = 0x10020000
@@ -95,6 +96,7 @@ def main():
                 scatter_edits.append((ram, old, new, address))
         stock_size = (a.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
         if a.stock_page is None:
+            write_unlisted(write, image, report)
             write(base + stock_size - 2, image[stock_size-2:])
         s.input(0x102355ee, [0xc182e688, 1])
         s.run_for(2)

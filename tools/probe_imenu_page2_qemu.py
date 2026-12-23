@@ -32,6 +32,7 @@ def main():
     a = p.parse_args()
     sys.path.insert(0, str(a.qemu_root.resolve() / 'tools'))
     from display_session import Session, png_from_ppm
+    from replay_image import write_unlisted
 
     report = json.loads(a.report.read_text(encoding='utf-8'))
     s = Session(str(a.output_dir.resolve()))
@@ -76,6 +77,7 @@ def main():
             assert s.remote.memory(address, len(old)) == old, hex(address)
             in_scatter = 0x11f81c94 <= address and address + len(old) <= 0x12079eec
             write(0xc1800000 + address - 0x11f81c94 if in_scatter else address, new)
+        write_unlisted(write, image, report)
         size = (a.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
         write(0x10020000 + size - 2, image[size - 2:])
         lang, font = {'en': (3, 1), 'zh-Hans': (26, 8), 'zh-Hant': (27, 9)}[a.language]

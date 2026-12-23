@@ -39,6 +39,7 @@ def main():
     a = p.parse_args()
     sys.path.insert(0, str(a.qemu_root.resolve() / 'tools'))
     from display_session import Session, png_from_ppm
+    from replay_image import write_unlisted
 
     report = json.loads(a.report.read_text(encoding='utf-8')) if a.report else None
     tabs = 8 if report and 'menu_tab' in report['features'] else 7
@@ -100,6 +101,7 @@ def main():
                     scatter.append((0xc1800000 + address - 0x11f81c94, new))
                 if not (in_scatter and a.late_meta):
                     write(address, new)
+            write_unlisted(write, image, report)
             size = (a.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
             write(0x10020000 + size - 2, image[size - 2:])
         s.input(0x102355ee, [0xc182e688, 1])

@@ -19,6 +19,7 @@ def main():
     sys.path.insert(0,str(a.qemu_root.resolve()/'tools'))
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
     from display_session import Session,png_from_ppm
+    from replay_image import write_unlisted
     from z30_extensions.features.research.wireless_ui import MAGIC
     report=json.loads(a.report.read_text());image=a.image.read_bytes();fixture=json.loads(a.fixture.read_text())
     feature=report['features']['wireless_buffer'];sound=report['features']['menu_framework']
@@ -56,6 +57,7 @@ def main():
             write(address,new)
             if 0x11F81C94<=address and address+len(old)<=0x12079EEC:
                 scatter.append((0xC1800000+address-0x11F81C94,new))
+        write_unlisted(write, image, report)
         stocksize=(a.qemu_root/'.local/firmware/eg2090_0120a0.bi').stat().st_size
         write(0x10020000+stocksize-2,image[stocksize-2:])
         s.input(0x102355EE,[0xC182E688,1]);s.run_for(2)

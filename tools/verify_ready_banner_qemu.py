@@ -32,6 +32,7 @@ def main():
     banner = report['features']['ready_banner']
     sys.path.insert(0, str(a.qemu_root.resolve() / 'tools'))
     from display_session import Session
+    from replay_image import write_unlisted
     from liveview_session import DEVICE_ENV, start
     s = Session(str(a.output_dir.resolve()), device_env=DEVICE_ENV)
 
@@ -62,6 +63,7 @@ def main():
             address = 0x10020000 + int(edit['offset'], 16)
             assert s.remote.memory(address, len(bytes.fromhex(edit['expected_hex']))) == bytes.fromhex(edit['expected_hex'])
             write(address, bytes.fromhex(edit['replacement_hex']))
+        write_unlisted(write, image, report)
         size = (a.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
         write(0x10020000 + size - 2, image[size - 2:])
         # Card builds keep the pixels in RAM (the loaded tail); this flash test build has them

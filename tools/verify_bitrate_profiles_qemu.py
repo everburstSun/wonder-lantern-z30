@@ -23,6 +23,7 @@ def main():
     sys.path.insert(0,str(a.qemu_root.resolve()/'tools'))
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
     from display_session import Session,png_from_ppm
+    from replay_image import write_unlisted
     from z30_extensions.features.video.bitrate_ui import MAGIC
     from verify_bitrate_profiles import config,INPUTS
     from z30_extensions.features.video.bitrate import MODE_TABLE, RECORD, RATES, RECORDS, BITRATES_MBPS, rates
@@ -73,6 +74,7 @@ def main():
             addr=base+int(edit['offset'],16);old=bytes.fromhex(edit['expected_hex']);new=bytes.fromhex(edit['replacement_hex'])
             assert s.remote.memory(addr,len(old))==old;write(addr,new)
             if 0x11f81c94<=addr and addr+len(old)<=0x12079eec:scatter.append((0xc1800000+addr-0x11f81c94,new))
+        write_unlisted(write, image, report)
         size=(a.qemu_root/'.local/firmware/eg2090_0120a0.bi').stat().st_size
         write(base+size-2,image[size-2:]);s.input(0x102355ee,[0xc182e688,1]);s.run_for(2)
         for addr,new in scatter:write(addr,new)

@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT.parent / 'z30-qemu' / 'tools'))
 sys.path.insert(0, str(ROOT / 'src'))
 
 from display_session import Session  # noqa: E402
+from replay_image import write_unlisted
 from liveview_session import DEVICE_ENV, refresh  # noqa: E402
 
 BYTE_OFFSET_BASE = 0x10020000
@@ -100,6 +101,7 @@ def main() -> int:
             write(address, new)
             if SCATTER_FIRST <= address and address + len(old) <= SCATTER_LAST:
                 scatter.append((SCATTER_RAM + address - SCATTER_FIRST, new))
+        write_unlisted(write, image, report)
         write(BYTE_OFFSET_BASE + stock_size - 2, image[stock_size - 2:])
         s.input(0x102355EE, [0xC182E688, 1])
         s.run_for(2)

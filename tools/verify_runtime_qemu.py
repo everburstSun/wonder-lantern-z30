@@ -41,6 +41,7 @@ def main():
     sys.path.insert(0, str(a.qemu_root.resolve() / 'tools'))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     from display_session import Session, png_from_ppm
+    from replay_image import write_unlisted
     from z30_extensions.features.menu.text import TRANSLATIONS
     report = json.loads(a.report.read_text()); image = a.image.read_bytes()
     fixture = json.loads(a.fixture.read_text()) if a.fixture else None
@@ -103,6 +104,7 @@ def main():
             write(address, new)
             if 0x11f81c94 <= address and address + len(old) <= 0x12079eec:
                 scatter.append((0xc1800000 + address - 0x11f81c94, new))
+        write_unlisted(write, image, report)
         size = (a.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
         write(0x10020000 + size - 2, image[size - 2:])
         s.input(0x102355ee, [0xc182e688, 1]); s.run_for(2)
@@ -193,7 +195,7 @@ def main():
         #    the page's own writer, then the framework refresh: the shared title stays the page's.
         from z30_extensions.features.menu.slots import shared_choice
         from z30_extensions.features.photo import af_tracker_ui, level_ui, iso_double_click_ui
-        title_slot = shared_choice()[0]
+        title_slot = shared_choice('aftrk')[0]
         def shown(slot):
             length, ptr, _ = struct.unpack('<3I', s.remote.memory(0xc2013368 + slot * 12, 12))
             data = s.remote.memory(ptr, length * (2 if lang in (26, 27) else 1)) if length else b''

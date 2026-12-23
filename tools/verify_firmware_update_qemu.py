@@ -37,6 +37,7 @@ def main():
     a = p.parse_args()
     sys.path.insert(0, str(a.qemu_root.resolve() / 'tools'))
     from display_session import Session
+    from replay_image import write_unlisted
 
     s = Session(str(a.output_dir.resolve()))
     def write(address, data):
@@ -64,6 +65,7 @@ def main():
                 write(address, new)
                 if 0x11f81c94 <= address and address + len(old) <= 0x12079eec:
                     scatter.append((0xc1800000 + address - 0x11f81c94, new))
+            write_unlisted(write, image, report)
             size = (a.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
             write(0x10020000 + size - 2, image[size - 2:])
         s.input(0x102355ee, [0xc182e688, 1]); s.run_for(2)

@@ -23,6 +23,7 @@ def main():
         parser.error('--task-wake-dry-run requires --task-start-only')
     sys.path.insert(0, str(args.qemu_root.resolve()/'tools'))
     from display_session import Session, png_from_ppm
+    from replay_image import write_unlisted
     image = args.image.read_bytes()
     report = json.loads(args.report.read_text())
     fixture = json.loads(args.fixture.read_text())
@@ -61,6 +62,7 @@ def main():
             write(address, new)
             if 0x11F81C94 <= address and address+len(old) <= 0x12079EEC:
                 scatter.append((0xC1800000+address-0x11F81C94, new))
+        write_unlisted(write, image, report)
         size = (args.qemu_root/'.local/firmware/eg2090_0120a0.bi').stat().st_size
         write(0x10020000+size-2, image[size-2:])
         session.input(0x102355EE, [0xC182E688, 1])

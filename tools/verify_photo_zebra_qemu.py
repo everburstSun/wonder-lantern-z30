@@ -82,6 +82,7 @@ def main():
         raise ValueError('Candidate image/fixture/report identity mismatch')
     sys.path.insert(0, str(args.qemu_root.resolve() / 'tools'))
     from display_session import Session
+    from replay_image import write_unlisted
     from liveview_session import DEVICE_ENV, start
     s = Session(str(args.output_dir.resolve()), device_env=DEVICE_ENV)
 
@@ -111,6 +112,7 @@ def main():
                     if s.remote.memory(address, len(bytes.fromhex(edit['expected_hex']))) != bytes.fromhex(edit['expected_hex']):
                         raise RuntimeError('Guest stock instruction mismatch')
                     write(address, bytes.fromhex(edit['replacement_hex']))
+                write_unlisted(write, image, report)
                 stock_size = (args.qemu_root / '.local/firmware/eg2090_0120a0.bi').stat().st_size
                 write(0x10020000 + stock_size - 2, image[stock_size-2:])
             if phase != 'stock' and 'photo_zebra_control' in report['features']:
