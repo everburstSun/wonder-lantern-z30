@@ -102,21 +102,21 @@ def on_source(f, offset):
         yes:movs r0,#1;pop {{r4,pc}};no:movs r0,#0;pop {{r4,pc}};'''
 
 
-def restore_source(f, offset):
+def restore_source(f, offset, tag=TAG, chosen=TEN, state=WAITING):
     """Called when the state block is made (zeroed, so 8 bit)."""
     return f'''push {{r4,lr}};sub sp,#16;{n(f['get'])}cbz r0,done;{c('r1', offset)}add r4,r0,r1;
-        {c('r0', TAG)}mov r1,sp;{n(f['cfg_read'])}cmp r0,#1;bne done;
-        ldr r0,[sp];cmp r0,#{TEN};bne done;movs r0,#{WAITING};str r0,[r4];
+        {c('r0', tag)}mov r1,sp;{n(f['cfg_read'])}cmp r0,#1;bne done;
+        ldr r0,[sp];cmp r0,#{chosen};bne done;movs r0,#{state};str r0,[r4];
         done:movs r0,#0;add sp,#16;pop {{r4,pc}};'''
 
 
-def choose_source(f, offset):
-    """(EIGHT / TEN) -> 1 when it is saved as well."""
+def choose_source(f, offset, tag=TAG, key=DEPTH_KEY, stored=STORED_8BIT):
+    """(EIGHT / TEN) -> 1 when it is saved as well. The camera's own setting gets the stock value."""
     return f'''push {{r4,r5,lr}};sub sp,#20;mov r4,r0;{n(f['ensure'])}cbz r0,out;
         {c('r1', offset)}str r4,[r0,r1];dmb ish;
         str r4,[sp];movs r1,#0;str r1,[sp,#4];str r1,[sp,#8];str r1,[sp,#12];
-        {c('r0', TAG)}mov r1,sp;{n(f['cfg_write'])}mov r5,r0;
-        movw r0,#{DEPTH_KEY};movs r1,#{STORED_8BIT};{n(SET_SETTING)}mov r0,r5;
+        {c('r0', tag)}mov r1,sp;{n(f['cfg_write'])}mov r5,r0;
+        movw r0,#{key};movs r1,#{stored};{n(SET_SETTING)}mov r0,r5;
         out:add sp,#20;pop {{r4,r5,pc}};'''
 
 
@@ -178,13 +178,15 @@ def add_menu(plan):
         raise ValueError('hdmi-10bit: unexpected stock output data depth page')
     if im.words(THREE_ROWS, 1)[0] != 3:
         raise ValueError('hdmi-10bit: unexpected stock geometry for three rows')
-    first = texts.add(plan, TEXTS)
+    more = getattr(plan, 'hdmi_nlog', None)       # hdmi_nlog.py: one row more on the Advanced page
+    first = texts.add(plan, TEXTS + (more['texts'] if more else ()))
+    row_patches, geometry = more['rows'](first + len(TEXTS)) if more else ((), THREE_ROWS)
     word = lambda value: struct.pack('<I', value)
     text = lambda number: word(first + number)
     placeholder = word(PLACEHOLDER)
     at = ROW * CONTROL_BYTES
     advanced = plan.copy_table(ADVANCED_CONTROLS, 5 * CONTROL_BYTES, (
-        (at, text(NAME), placeholder), (at + 4, text(HELP), placeholder)))
+        (at, text(NAME), placeholder), (at + 4, text(HELP), placeholder), *row_patches))
     options = plan.copy_table(OPTIONS_CONTROLS, 2 * CONTROL_BYTES, (
         (0, text(OPTION_8), placeholder), (CONTROL_BYTES, text(OPTION_10), placeholder)))
     layout = plan.copy_table(OPTIONS_LAYOUT, LAYOUT_BYTES, ((32, text(NAME), placeholder),))
@@ -197,7 +199,7 @@ def add_menu(plan):
             (ADVANCED + 12, advanced, ADVANCED_CONTROLS, 'texts of the row'),
             (OPTIONS + 8, layout, OPTIONS_LAYOUT, 'title of the option page'),
             (OPTIONS + 12, options, OPTIONS_CONTROLS, 'texts of the options'),
-            (GEOMETRY_LITERAL, THREE_ROWS, TWO_ROWS, 'three rows on the HDMI Advanced page')):
+            (GEOMETRY_LITERAL, geometry, TWO_ROWS, 'three rows on the HDMI Advanced page')):
         plan.edit(address, word(new), 'hdmi-10bit: ' + name, word(old))
     plan.edit(HIDE_ROW, SHOW, 'hdmi-10bit: show Output data depth', HIDE)
     for site, entry, stock in ((CHOOSE_8, option, CHOOSE_8_STOCK), (CHOOSE_10, option + 4, CHOOSE_10_STOCK)):

@@ -5,7 +5,10 @@
 
 Goes from the setup menu to HDMI, Advanced and Output data depth by touch, opens the help,
 chooses both options and checks after each step the page on screen, the focused option, the
-choice, the setting as stock code reads it and the stored value.
+choice, the setting as stock code reads it and the stored value. If the image has hdmi-nlog,
+N-Log setting below it gets the same treatment, and its row must be grey at 8 bit. Then the
+camera's function for the ISO limits of the automatic exposure is asked about made-up video
+frames, with and without N-Log.
 
 QEMU has no card and no HDMI output. Without a card a choice is not saved, which shows the
 popup about that; to see the usual one after 10 bit, the function that writes the settings file
@@ -13,7 +16,7 @@ is replaced by its success result for that step. For the last part the tool writ
 connected, it takes 10-bit, the camera is in movie mode with live view running" into the
 emulated RAM, only to see the stock predicate 0x10463AFA answer. This is not evidence about any
 HDMI signal, and the live-view code that makes the frames does not run either
-(tests/test_hdmi_10bit.py covers it).
+(tests/test_hdmi_10bit.py and tests/test_hdmi_nlog.py cover it).
 """
 import argparse
 import hashlib
@@ -23,12 +26,15 @@ import sys
 from pathlib import Path
 
 HELP, BACK = (32, 446), (675, 28)
+KEY_DOWN, KEY_OK = 0x254, 0x256
 SETTINGS_READ, PREDICATE, PAGE_GET, CURRENT = 0x10465984, 0x10463AFA, 0x104571FE, 0x1046109A
-SETUP_PAGE, HDMI_PAGE, ADVANCED_PAGE, OPTION_PAGE, HELP_PAGE = 397, 0x1C7, 0x1C9, 0x1CC, 6
+SETUP_PAGE, HDMI_PAGE, ADVANCED_PAGE, OPTION_PAGE, NLOG_PAGE, HELP_PAGE = 397, 0x1C7, 0x1C9, 0x1CC, 0x1CD, 6
 ADVANCED_ROW = 0x1DF2
 POPUP_OPEN = 0xC181E464 + 4
-DEPTH_CELL = 0xC2536890
+SAVED = bytes.fromhex('01207047')                # movs r0,#1; bx lr, over the function that writes the settings file
+DEPTH_CELL, NLOG_CELL = 0xC2536890, 0xC2536894
 MOVIE_CELL, HDMI_CELL, SERVICE_PHASE = 0xC25018F0, 0xC2525260, 0xC181F6FC
+MADE_UP_FRAME = 0xEDE3B000                      # memory of live-view images, which QEMU does not make; put back afterwards
 HDMI_OBJECT, OBJECT_READY, DISPLAY_10BIT = 0xC1807F28, 0x2BC, 0xC1D4B1A8
 
 
@@ -43,9 +49,10 @@ def main():
     from display_session import Session, png_from_ppm
     from replay_image import write_unlisted
     from menu_path import wait_built
-    from z30_extensions.features.video import hdmi_10bit_ui as ui
+    from z30_extensions.features.video import hdmi_10bit_ui as ui, hdmi_nlog as nl
     report = json.loads(a.report.read_text()); image = a.image.read_bytes()
     menu = report['features']['menu_framework']; control = report['features']['hdmi_10bit_menu']
+    nlog = report['features'].get('hdmi_nlog_menu')
     s = Session(str(a.output_dir.resolve())); checks = []
     s.audit.append({'candidate_sha256': hashlib.sha256(image).hexdigest(), 'selected_presets': report['selected_presets']})
 
@@ -61,6 +68,20 @@ def main():
             packet = bytearray(60); struct.pack_into('<I', packet, 0, 1)
             packet[8], packet[9] = contact, 1; struct.pack_into('<2H', packet, 0x12, x, y)
             s.input(0x103CE7E6, [('scratch', 0)], payload=packet); s.run_for(.25)
+    def go(row):
+        """Direction keys until the row of the Advanced page has the focus, as on the camera."""
+        for _ in range(8):
+            if sum(cursor(objects[ADVANCED_PAGE])) == row: return
+            s.input(0x103CE96E, [KEY_DOWN], seconds=15); s.run_for(.8)
+        raise AssertionError(f'row {row} does not take the focus')
+    def open_help(row, name):
+        """The help of a row opens by touch and closes again."""
+        go(row); touch(*HELP)
+        for _ in range(12):
+            if ask(CURRENT) == objects[HELP_PAGE]: break
+            s.run_for(.25)
+        assert ask(CURRENT) == objects[HELP_PAGE], name + ': the help does not open'
+        wait_built(s, objects[HELP_PAGE]); frame(name); back_to_advanced()
     def cursor(page): return struct.unpack('<2H', s.remote.memory(page + 22, 4))      # line on screen, first row
     def activate(page, ident, opens=None):
         """Focus a row and touch it, until `opens` (a page number) is on screen."""
@@ -112,6 +133,64 @@ def main():
         setting, stored = ask(SETTINGS_READ, ui.DEPTH_KEY), word(DEPTH_CELL)
         assert (choice, setting, stored) == (chosen, 1 - chosen, 1), (name, choice, setting, stored)
         checks.append(dict(step=name, choice=choice, setting=setting, stored=stored))
+    def expect_nlog(name, chosen, usable):
+        """The same for N-Log, and whether its row can be used."""
+        block = word(int(menu['state_anchor'], 16))
+        choice = word(block + nlog['state_offset']) if block and word(block + 56) == 0x5A33534E else nl.OFF
+        got = (choice, ask(SETTINGS_READ, nl.KEY), word(NLOG_CELL), ask(nl.ENABLED))
+        assert got == (chosen, chosen, nl.OFF, usable), (name, got)
+        checks.append(dict(step=name, nlog=choice, setting=got[1], stored=got[2], usable=got[3]))
+    def back_to_advanced():
+        for _ in range(3):
+            if ask(CURRENT) == objects[ADVANCED_PAGE]: break
+            touch(*BACK); s.run_for(1)
+        assert ask(CURRENT) == objects[ADVANCED_PAGE], 'not back on the Advanced page'
+        wait_built(s, objects[ADVANCED_PAGE], 2)
+    def grey_row(name):
+        """The N-Log row at 8 bit: neither OK nor touch opens its page, but its help opens."""
+        different(frame(name), objects[ADVANCED_PAGE], 2, 3); go(nl.ROW)
+        s.input(0x103CE96E, [KEY_OK], seconds=15); s.run_for(1); frame(name + '-ok')
+        assert ask(CURRENT) == objects[ADVANCED_PAGE], 'OK opens the grey row'
+        activate(objects[ADVANCED_PAGE], nl.ROW_ID); s.run_for(1); frame(name + '-touched')
+        assert ask(CURRENT) == objects[ADVANCED_PAGE] and not word(POPUP_OPEN), 'touch opens the grey row'
+        open_help(nl.ROW, name + '-help')
+    def nlog_steps():
+        """From the Advanced page at 10 bit, and back to it; N-Log stays on."""
+        expect_nlog('20-nlog-off', nl.OFF, 1); different(frame('20-nlog-off'), objects[ADVANCED_PAGE], 2, 3)
+        activate(objects[ADVANCED_PAGE], nl.ROW_ID, NLOG_PAGE)
+        assert word(objects[NLOG_PAGE] + 40) == nl.OPTIONS and sum(cursor(objects[NLOG_PAGE])) == 1
+        different(frame('21-nlog-options'), objects[NLOG_PAGE], 0, 1); back_to_advanced()
+        open_help(nl.ROW, '22-nlog-help')
+        activate(objects[ADVANCED_PAGE], nl.ROW_ID, NLOG_PAGE)
+        write(save, SAVED); activate(objects[NLOG_PAGE], nl.OPTION_IDS[0]); s.run_for(1); write(save, original)
+        assert not word(POPUP_OPEN), 'a popup after a saved choice'
+        assert ask(CURRENT) == objects[ADVANCED_PAGE], 'after On'
+        expect_nlog('23-nlog-on', nl.ON, 1); wait_built(s, objects[ADVANCED_PAGE], 2); frame('23-nlog-on')
+        activate(objects[ADVANCED_PAGE], nl.ROW_ID, NLOG_PAGE); assert sum(cursor(objects[NLOG_PAGE])) == 0
+        activate(objects[NLOG_PAGE], nl.OPTION_IDS[1]); popup('24-nlog-not-saved'); expect_nlog('24-nlog-not-saved', nl.OFF, 1)
+        assert ask(CURRENT) == objects[ADVANCED_PAGE], 'after Off'
+        wait_built(s, objects[ADVANCED_PAGE], 2); activate(objects[ADVANCED_PAGE], nl.ROW_ID, NLOG_PAGE)
+        write(save, SAVED); activate(objects[NLOG_PAGE], nl.OPTION_IDS[0]); s.run_for(1); write(save, original)
+        expect_nlog('25-nlog-on', nl.ON, 1); back_to_advanced()
+    def iso_limits():
+        """The lowest auto ISO is 800 with N-Log, 100 without."""
+        context, listed, out = (MADE_UP_FRAME + at for at in (0x3000, 0x3040, 0x3100))
+        parts = [(MADE_UP_FRAME + nl.FRAME_NLOG, 1), (MADE_UP_FRAME + nl.FRAME_AUTO_ISO, 0x20), (MADE_UP_FRAME + 0x2CB0, 8),
+                 (context, 4), (listed + nl.EXPOSURE_FRAME, 8), (out, 8)]
+        kept = [(address, s.remote.memory(address, size)) for address, size in parts]
+        write(context, struct.pack('<I', listed)); write(listed + nl.EXPOSURE_FRAME, struct.pack('<2I', MADE_UP_FRAME, 0))
+        for mode in (0x1D, 0x1E, 0x1F, 0x20):
+            for in_nlog in (0, 1):
+                for highest in (0x600, 0x9C0):                    # Maximum sensitivity 800 and 6400
+                    fields = bytearray(0x20); fields[0] = 1; fields[nl.FRAME_MODE - nl.FRAME_AUTO_ISO] = mode
+                    fields[nl.FRAME_MOVIE - nl.FRAME_AUTO_ISO] = 1
+                    write(MADE_UP_FRAME + nl.FRAME_AUTO_ISO, bytes(fields)); write(MADE_UP_FRAME + nl.FRAME_NLOG, bytes((in_nlog,)))
+                    write(MADE_UP_FRAME + 0x2CB0, struct.pack('<2I', 0xC0, highest)); write(out, bytes(8))
+                    ask(nl.ISO_LIMITS, context, out)
+                    got = struct.unpack('<2I', s.remote.memory(out, 8))
+                    assert got == ((max(highest, nl.ISO_1600), nl.ISO_800) if in_nlog else (highest, 0x3C0)), (mode, in_nlog, got)
+                    checks.append(dict(step='iso-limits', mode=mode, nlog=in_nlog, highest=got[0], lowest=got[1]))
+        for address, data in kept: write(address, data)
     def popup(name):
         for _ in range(20):
             if word(POPUP_OPEN): break
@@ -140,7 +219,7 @@ def main():
         for address, new in scatter: write(address, new)
         lang, font = {'en': (3, 1), 'zh-Hans': (26, 8), 'zh-Hant': (27, 9)}[a.language]
         s.input(0x10465990, [0x1400, lang]); s.input(0x10452CC0, [font])
-        objects = {index: ask(PAGE_GET, 2, index) for index in (SETUP_PAGE, HDMI_PAGE, ADVANCED_PAGE, OPTION_PAGE, HELP_PAGE)}
+        objects = {index: ask(PAGE_GET, 2, index) for index in (SETUP_PAGE, HDMI_PAGE, ADVANCED_PAGE, OPTION_PAGE, NLOG_PAGE, HELP_PAGE)}
         s.input(0x1045F732, [2, SETUP_PAGE]); s.run_for(.5); wait_built(s, objects[SETUP_PAGE])
         rows = word(objects[SETUP_PAGE] + 40)
         hdmi = next(word(word(rows + 12) + 28 * i + 24) for i in range(word(rows + 20) & 0xFFFF)
@@ -148,27 +227,22 @@ def main():
         activate(objects[SETUP_PAGE], hdmi, HDMI_PAGE); frame('01-hdmi')
         activate(objects[HDMI_PAGE], ADVANCED_ROW, ADVANCED_PAGE); different(frame('02-advanced-8bit'), objects[ADVANCED_PAGE], 0, 2)
         expect('02-advanced-8bit', ui.EIGHT)
+        if nlog: expect_nlog('02-advanced-8bit', nl.OFF, 0); grey_row('10-nlog-grey')
         activate(objects[ADVANCED_PAGE], ui.ROW_ID, OPTION_PAGE); different(frame('03-options'), objects[OPTION_PAGE], 0, 1)
         assert sum(cursor(objects[OPTION_PAGE])) == 0
         touch(*BACK); s.run_for(1); assert ask(CURRENT) == objects[ADVANCED_PAGE]
         wait_built(s, objects[ADVANCED_PAGE], 2)
-        s.input(0x1045D54C, [objects[ADVANCED_PAGE], ui.ROW_ID]); s.run_for(.5)
-        touch(*HELP); s.run_for(1.5); frame('04-help')
-        s.audit.append(dict(help_page=ask(CURRENT) == objects[HELP_PAGE]))
-        for _ in range(3):
-            if ask(CURRENT) == objects[ADVANCED_PAGE]: break
-            touch(*BACK); s.run_for(1)
-        assert ask(CURRENT) == objects[ADVANCED_PAGE], 'the help does not close'
-        wait_built(s, objects[ADVANCED_PAGE], 2)
+        open_help(ui.ROW, '04-help')
         activate(objects[ADVANCED_PAGE], ui.ROW_ID, OPTION_PAGE)
         save = int(menu['functions']['cfg_write'], 16) & ~1
         original = s.remote.memory(save, 4)
-        write(save, bytes.fromhex('01207047'))                    # movs r0,#1; bx lr
+        write(save, SAVED)
         activate(objects[OPTION_PAGE], ui.OPTION_IDS[1]); popup('05-popup-10bit')
         write(save, original)
         expect('05-popup-10bit', ui.TEN)
         assert ask(CURRENT) == objects[ADVANCED_PAGE], 'after the choice'
         wait_built(s, objects[ADVANCED_PAGE], 2); frame('06-advanced-10bit')
+        if nlog: nlog_steps(); iso_limits()
         activate(objects[ADVANCED_PAGE], ui.ROW_ID, OPTION_PAGE); frame('07-options-10bit')
         assert sum(cursor(objects[OPTION_PAGE])) == 1
         # What the camera would read with a 10-bit display in movie mode (written by this tool).
@@ -185,9 +259,10 @@ def main():
         expect('08-popup-not-saved', ui.EIGHT)
         assert ask(CURRENT) == objects[ADVANCED_PAGE], 'after the choice'
         wait_built(s, objects[ADVANCED_PAGE], 2); frame('09-advanced-8bit')
+        if nlog: expect_nlog('09-advanced-8bit', nl.ON, 0); grey_row('26-nlog-on-grey')
         s.audit.append(dict(hdmi_10bit=checks, language=a.language, hdmi_signal_verified=False))
         s.write_audit()
-        print('PASS HDMI output data depth:', a.language, flush=True)
+        print('PASS HDMI output data depth' + (' and N-Log:' if nlog else ':'), a.language, flush=True)
     finally:
         s.close()
 

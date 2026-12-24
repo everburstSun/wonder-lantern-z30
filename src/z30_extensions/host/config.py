@@ -55,6 +55,7 @@ KNOWN_TAGS = {
     0x31435057: 'pre-capture',
     0x31504C57: 'live-photo',
     0x31444857: 'hdmi-10bit',
+    0x314C4E57: 'hdmi-nlog',
 }
 
 

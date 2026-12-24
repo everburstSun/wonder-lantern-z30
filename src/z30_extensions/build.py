@@ -11,14 +11,14 @@ from .platform.z30_120 import BASE, STOCK_SHA256, STOCK_SIZE, sha256
 PRESETS = ('full', 'liveview-dual', 'custom-disp', 'red-night', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
            'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'soft-focus', 'skin-soften', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'hdmi-10bit')
+           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'hdmi-10bit', 'hdmi-nlog')
 LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding')
 FEATURE_ORDER = ('liveview-dual', 'custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
                  'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'date-stamp', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'hdmi-10bit')
+                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'hdmi-10bit', 'hdmi-nlog')
 # Opt-in builds, not part of full.
-EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'hdmi-10bit')
+EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'hdmi-10bit', 'hdmi-nlog')
 # Only in card files with the menu tab and the ready banner; full leaves them out of other builds.
 CARD_FEATURES = ('pre-capture', 'live-photo', 'open-gate')
 # Replaced in full by custom-disp (still available as standalone opt-in presets).
@@ -31,7 +31,7 @@ MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
 MENU_FEATURES = ('starlight', 'pre-capture', 'live-photo', 'open-gate', 'custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
-                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'hdmi-10bit')
+                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'hdmi-10bit', 'hdmi-nlog')
 
 
 def resolve_presets(preset='full'):
@@ -53,6 +53,8 @@ def resolve_presets(preset='full'):
             features.add('gyro-evr')
         else:
             features.add(name)
+    if 'hdmi-nlog' in features:
+        features.add('hdmi-10bit')         # N-Log is a picture for its 10-bit frames
     # A fixed NEF preset chosen with full replaces the menu that full brings.
     if 'nef-menu' not in selected and any(name in features for name in NEF_FIXED_FEATURES):
         features.discard('nef-menu')
@@ -237,7 +239,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
             aspect_mask=aspect_mask, aspect_mask_trial=aspect_mask_trial, aspect_native_lv=aspect_native_lv,
             cmos_window=bool(cmos_window), native_og=bool(cmos_window and cmos_window.get('native_og')),
             precapture=bool(precapture_jpeg) or 'pre-capture' in features,
-            live_photo=bool(live_photo) or 'live-photo' in features, open_gate='open-gate' in features, hdmi10='hdmi-10bit' in features,
+            live_photo=bool(live_photo) or 'live-photo' in features, open_gate='open-gate' in features, hdmi10='hdmi-10bit' in features, hdmi_nlog='hdmi-nlog' in features,
             build_tag=build_tag, resident_id=resident_id, feature_count=len(features))
     if cmos_window:
         # research (card builds): CMOS readout-window page + read-only PTP 0x9FF1,
@@ -354,6 +356,9 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
     if 'hdmi-10bit' in features:
         # After m900 and the framework: chains m900's settings-read hook, reads the menu's state.
         from .features.video.hdmi_10bit import add
+        add(plan)
+    if 'hdmi-nlog' in features:
+        from .features.video.hdmi_nlog import add
         add(plan)
     if (card and ready_banner) or ready_banner == 'qemu-test':
         # Card builds: a check badge on the live view after loading.

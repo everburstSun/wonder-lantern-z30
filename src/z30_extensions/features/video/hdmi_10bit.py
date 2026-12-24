@@ -149,14 +149,17 @@ STOCK = {
 }
 
 
-def hook_source(on, previous=None):
-    """r0 key, r1 &value -> r0 1 (found). Runs on any task, at every settings read."""
+def hook_source(on, previous=None, key=DEPTH_KEY, value=DEPTH_10):
+    """r0 key, r1 &value -> r0 1 (found). Runs on any task, at every settings read.
+
+    While on() answers 1 the key reads as value.
+    """
     chain = (f'ldr.w pc,={previous | 1};' if previous else
              f'push {{r3-r5,lr}};mov r4,r1;movs r1,#0;str r1,[r4];ldr.w pc,={GETTER_RESUME | 1};')
-    return (f'movw r2,#{DEPTH_KEY};uxth r3,r0;cmp r3,r2;bne h10_next;'
+    return (f'movw r2,#{key};uxth r3,r0;cmp r3,r2;bne h10_next;'
             f'{c("r3", SNAPSHOT_READ + 4 | 1)}cmp lr,r3;beq h10_next;'
             f'push {{r0,r1,r4,lr}};{n(on)}cbz r0,h10_off;'
-            f'pop {{r0,r1,r4,lr}};movs r2,#{DEPTH_10};str r2,[r1];movs r0,#1;bx lr;'
+            f'pop {{r0,r1,r4,lr}};movs r2,#{value};str r2,[r1];movs r0,#1;bx lr;'
             f'h10_off:pop {{r0,r1,r4,lr}};'
             f'h10_next:{chain}')
 
