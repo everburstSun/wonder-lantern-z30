@@ -27,7 +27,7 @@ from .slots import BLOCKS, check_refresh, shared
 CATEGORIES = (('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl', 'precap', 'live')),
               ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'grain', 'stamp')),
               ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'star', 'portrait')),
-              ('video', 'Video', ('bitrate', 'gyro')),
+              ('video', 'Video', ('bitrate', 'gyro', 'hdmi10')),
               ('sound', None, ('sound',)),
               ('net', None, ('netpr',)),     # v96: network priority, always a root row
               ('lab', 'Experimental', ('modules', 'mods')))
@@ -146,7 +146,7 @@ def seed_record(plan, menu_object, callback, name):
 
 
 def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, star=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, precapture=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, live_photo=False, lut_sd=False, lut_cube_text=None, lut_size=17,
-        build_tag='dev', resident_id=None, feature_count=None, native_og=False, open_gate=False):
+        build_tag='dev', resident_id=None, feature_count=None, native_og=False, open_gate=False, hdmi10=False):
     if cdisp and level:
         raise ValueError('Custom DISP replaces the standalone Level type page: choose one')
     if lut_sd and (wireless or bitrate or precapture_probe):
@@ -168,7 +168,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         raise ValueError('The card Mods page and the research SD module host share one text slot block')
     bitrate = bitrate or wireless or precapture_probe or lut_sd or cmos_dump
     # A menu tab is always grouped, so its root has the status page even without feature pages.
-    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or star or isodbl or precapture or live_photo or open_gate)
+    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or star or isodbl or precapture or live_photo or open_gate or hdmi10)
     if not (sound or grouped):
         raise ValueError('The extension menu needs the shutter sound or at least one feature page')
     if sound:
@@ -247,7 +247,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      render=sizes['render'] + 64)
     # Research builds keep their single-purpose page inside the custom menu only.
     present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin,
-               portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, star=star, isodbl=isodbl, precap=precapture, live=live_photo, og=open_gate, sound=sound and grouped).items() if on}
+               portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, star=star, isodbl=isodbl, precap=precapture, live=live_photo, og=open_gate, hdmi10=hdmi10, sound=sound and grouped).items() if on}
     root_keys, categories = root_layout(present) if grouped else ([], [])
     card = bool(getattr(plan, 'card', False))
     status = None
@@ -273,7 +273,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk)[key] for key in menu[3]))
     if native_menus or cmos_window or open_gate:
-        sizes.update(row=1024 if open_gate else 768)
+        sizes.update(row=1024 if open_gate or hdmi10 else 768)   # full already fills 768
     if native_menus:
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128
@@ -500,6 +500,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Network priority (v96): always a root row; the IMU tick applies it.
         from ..connect import net_priority_ui as npu
         register('netpr', npu, npu.ROWS, restore=('netpr_restore',))
+    if hdmi10:
+        # HDMI 10-bit test (docs/hdmi-10bit.md): a row of the video category, never saved.
+        from ..video import hdmi_10bit_ui as hdu
+        register('hdmi10', hdu, hdu.ROWS)
     # State-only blocks: no page, only bytes after the pages and a restore call in ensure.
     states = []
     if imenu:
