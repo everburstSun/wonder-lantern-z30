@@ -92,14 +92,12 @@ class NefCompressionTests(unittest.TestCase):
             nef = sum(name in NEF_COMPRESSION_FEATURES for name in combo)
             # custom-disp replaces liveview-dual and level-type-a: never together.
             superseded = 'custom-disp' in combo and any(n in combo for n in SUPERSEDED_FEATURES)
-            # hdmi-10bit and net-priority use the same two text slots: never together.
-            shared_row = {'hdmi-10bit', 'net-priority'} <= set(combo)
             try:
                 resolve_presets(list(combo))
                 accepted = True
             except ValueError:
                 accepted = False
-            self.assertEqual(accepted, nef <= 1 and not superseded and not shared_row, combo)
+            self.assertEqual(accepted, nef <= 1 and not superseded, combo)
 
     def test_unknown_preset_is_rejected(self):
         with self.assertRaises(ValueError):

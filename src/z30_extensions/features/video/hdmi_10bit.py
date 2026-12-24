@@ -1,26 +1,25 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
-"""Test feature: ask for 10-bit HDMI output from a menu row (docs/hdmi-10bit.md).
+"""Experimental: 10-bit HDMI output, as on the Z6 (docs/hdmi-10bit.md).
 
 Z30 C1.20 keeps the Z6 "Output data depth" setting (Z6 key 0x116D, Z30 0x146D: 0 is
-10-bit, 1 is 8-bit) with its readers and the code that sets the HDMI mode; only the
-menu is gone. The stock predicate 0x10463AFA asks for 10-bit when the camera is in movie
-mode, the setting reads 0 and the connected display reports 10-bit support.
+10-bit, 1 is 8-bit) with its readers and the code that sets the HDMI mode; only its menu row
+is hidden. hdmi_10bit_ui.py brings the row back and keeps the choice. The stock predicate
+0x10463AFA asks for 10-bit when the camera is in movie mode, live view runs, the setting
+reads 0 and the connected display reports 10-bit support. With it stock stops recording at
+4K, 120p / 100p and slow motion (0x1035235A), as the Z6 does.
 
-Nine edits:
-  - a hook in front of 0x100F303C(key, &value), where every settings read ends. While the
-    menu (hdmi_10bit_ui.py) is not at 8-bit, key 0x146D reads 0; every other key, and this
-    one at 8-bit, goes on to the hook already there (m900) or to stock;
-  - a counter in front of 0x1045538C(mode, depth), the one stock function that hands the
-    HDMI driver its mode: it counts the calls that ask for 10-bit and changes nothing. The
-    predicate also needs the live-view service running (0xC181F6FC not 0, 3 or 4), so the
-    output may be 8-bit again while the menu is on screen; the count shows what live view did;
+Eight edits here:
+  - a hook in front of 0x100F303C(key, &value), where every settings read ends. With 10 bit
+    chosen key 0x146D reads 0; every other key, and this one with 8 bit chosen, goes on to
+    the hook already there (m900) or to stock. The one reader that copies all 452 settings
+    into a block for files (0x100F399A) keeps getting the stored value;
   - a guard near the end of 0x10191998, which fills the live-view control block: it puts the
-    frame depth (+0x46C) back to 8-bit unless the menu asks for 10-bit frames in 1080p movie
+    frame depth (+0x46C) back to 8-bit unless 10 bit is chosen and the camera is in 1080p movie
     mode. Every stock reader of the depth takes it from this block;
   - a hook in 0x104B9360, which fills the request that starts live view: it asks for 10-bit
-    there only when the menu asks for 10-bit frames;
+    there only with 10 bit chosen;
   - the call of the predicate in 0x10463B2C, which lists the values the camera's own menu may
     offer for key 0x146D: always 8-bit alone, as on every Z30;
   - a hook in 0x10146174, which describes each HDMI frame, to give 10-bit frames enough memory;
@@ -30,8 +29,7 @@ Nine edits:
     while the HDMI signal is 10-bit: the layer now keeps the size it has at 8-bit;
   - the end of 0x100AAD52, which hands the stage in front of HDMI its new picture settings
     for every frame: at 10-bit they keep the output depth the stage was started with.
-The stored setting is never written: at 8-bit, after a restart or without the card file the
-camera reads its own value again (8-bit from the factory).
+The stored setting is never 10-bit: without the extension the camera is at 8-bit.
 
 Why frames need their own memory: the predicate's answer also changes the HDMI frames from
 4:2:0 8-bit to 4:2:2 in 12-bit words (stride 2880, two planes of 0x2F7600 bytes at 1080p).
@@ -51,7 +49,7 @@ piece. A frame saved on a camera has chroma 0 in 36 of every 104 lines at exactl
 which is the green band. The Z6 divides them five and five and lets path 7 (path 6 there) use
 the end of the fifth luma block; the hook does the same while the mode is a 10-bit one.
 
-Why the icons were drawn wrong with either 10-bit choice: the half-size layer is the Z6 manual's
+Why the icons were drawn wrong at 10-bit: the half-size layer is the Z6 manual's
 "icons are displayed at low resolution". Half of the Z30's 720 pixels is 360. The code that
 draws the layer rounds that up to 368 (0x103BCEA6, a multiple of 16) and the code that shows it
 reads lines of 360 (0x103C05D2), so every line starts 8 pixels further off. Photos of a camera
@@ -62,7 +60,7 @@ Why the picture settings: the stage writes 10 bits when byte +0xEA of part +0x38
 is 1. Stock sets it when live view starts (0x100AAAF0, from +0x384 of the context: 2 at 10-bit)
 but not in the settings that replace them with every frame, where it is 0. Frames saved on a
 camera were in the 10-bit format with the low four of 12 bits always 0, and the settings last
-used had the 0. The Z6 code is the same here, so this is not yet proved to be the only cause.
+used had the 0. With this edit saved frames have 10 significant bits. The Z6 code is the same here.
 
 0x1B01 / 0x1B02, which research/nlog_trial.py forces, are battery states (written by
 0x102358BA), not this setting.
@@ -72,12 +70,10 @@ from ...assembly import assemble, constant as c, invoke as n, jump
 from ..research.nlog_trial import GETTER, GETTER_RESUME, GETTER_STOCK, OUR_JUMP_PREFIX, _take_over_getter
 from . import hdmi_10bit_ui as ui
 
-DEPTH_KEY = 0x146D
+DEPTH_KEY = ui.DEPTH_KEY
 DEPTH_10, DEPTH_8 = 0, 1     # stock values of the setting
 HOOK_SIZE = 96
-SET_OUTPUT = 0x1045538C      # (mode, depth): keeps both in OUTPUT_STATE, calls the driver when they changed
-SET_OUTPUT_STOCK = bytes.fromhex('70b5db4d04460e46')   # push {r4-r6,lr}; ldr r5,=OUTPUT_STATE; mov r4,r0; mov r6,r1
-COUNTER_SIZE = 80
+SNAPSHOT_READ = 0x100F39C0   # bl GETTER in the loop of 0x100F399A
 
 # The live-view control block (byte offsets).
 MOVIE, MAGNIFIED, OUTPUTS, HDMI_RECT = 0x00, 0x107, 0xAC, 0xEC     # OUTPUTS bit 2: HDMI; rect: 4 int16
@@ -133,9 +129,7 @@ IN_POOL = 2
 # Stock code the feature relies on but does not change; a difference stops the build.
 STOCK = {
     0x10463AFA: '7fb500240646f7f7e3fb78b141f26d4001f03bff',   # predicate: movie mode, then key 0x146D
-    ui.HDMI_CONNECTED: '43f2005010b50af0cff9012800d0',         # key 0x3500 == 1
-    ui.DISPLAY_DEPTHS: '09b16ff70bbe',                         # (mode, out[4]) -> out[1]: takes 10-bit
-    ui.OUTPUT_READY: '6ff780b9',
+    SNAPSHOT_READ: 'fff73cfb',
     0x10145F60: '2de9f04f0026304f85b04661',                      # describes one HDMI frame
     0x104B93C8: 'aaf797fb',                                    # the request asks the predicate
     0x10463B48: '012841f26d4104a800918df8044003900ed00120',    # one value for the menu, or two
@@ -152,35 +146,25 @@ STOCK = {
     0x100AAD52: '70b50c46054611462046',                        # r4 the list, r5 the context
     0x100AADCC: '2846',
     0x100996CC: '84f884535ee584f88413',                        # the context's depth
-    ui.APPLY_MODE: '70b50225044686b0fff7c8ff06460ef021fb01463046fff7',
-    # The HDMI output resolution rows of the stock menu: the same calls after a choice.
-    0x104CFD44: '10b595f723fe84f76ef800280ad00021012085f7a6fb07223348bde81040032184f722b9',
 }
 
 
-def hook_source(get, previous=None):
+def hook_source(on, previous=None):
     """r0 key, r1 &value -> r0 1 (found). Runs on any task, at every settings read."""
     chain = (f'ldr.w pc,={previous | 1};' if previous else
              f'push {{r3-r5,lr}};mov r4,r1;movs r1,#0;str r1,[r4];ldr.w pc,={GETTER_RESUME | 1};')
     return (f'movw r2,#{DEPTH_KEY};uxth r3,r0;cmp r3,r2;bne h10_next;'
-            f'push {{r0,r1,r4,lr}};{n(get)}cbz r0,h10_off;ldr r0,[r0];subs r0,#{ui.OUTPUT_ONLY};'
-            f'cmp r0,#{ui.FRAMES - ui.OUTPUT_ONLY};bhi h10_off;'
+            f'{c("r3", SNAPSHOT_READ + 4 | 1)}cmp lr,r3;beq h10_next;'
+            f'push {{r0,r1,r4,lr}};{n(on)}cbz r0,h10_off;'
             f'pop {{r0,r1,r4,lr}};movs r2,#{DEPTH_10};str r2,[r1];movs r0,#1;bx lr;'
             f'h10_off:pop {{r0,r1,r4,lr}};'
             f'h10_next:{chain}')
 
 
-def counter_source(get):
-    """The displaced prologue, then +1 for a 10-bit request; r1 stays the driver's argument."""
-    return (f"push {{r4-r6,lr}};mov r4,r0;mov r6,r1;cmp r6,#1;bne h10_go;"
-            f"{n(get)}cbz r0,h10_go;ldr r1,[r0,#{ui.REQUESTS}];adds r1,#1;str r1,[r0,#{ui.REQUESTS}];"
-            f"h10_go:mov r1,r6;{c('r5', ui.OUTPUT_STATE)}ldr.w pc,={SET_OUTPUT + 8 | 1};")
-
-
-def guard_source(get):
+def guard_source(on):
     """r4: the control block, filled. Only movie mode in 1080 lines keeps 10-bit frames."""
     return (f"ldrb.w r0,[r4,#{FRAME_DEPTH}];cmp r0,#0;bne h10_go;"
-            f"{n(get)}cbz r0,h10_8;ldr r0,[r0];cmp r0,#{ui.FRAMES};bne h10_8;"
+            f"{n(on)}cbz r0,h10_8;"
             f"ldrb r0,[r4,#{MOVIE}];cmp r0,#1;bne h10_8;"
             f"ldrb.w r0,[r4,#{MAGNIFIED}];cmp r0,#0;bne h10_8;"
             f"ldrb.w r0,[r4,#{OUTPUTS}];lsls r0,r0,#29;bpl h10_8;"
@@ -190,13 +174,13 @@ def guard_source(get):
             f"h10_go:ldrb.w r1,[r4,#0x3ec];ldrb.w r0,[r4,#0x3ed];ldrb.w r2,[r4,#0x3ee];ldr.w pc,={GUARD_RESUME | 1};")
 
 
-def request_source(get):
+def request_source(on):
     """r0 the predicate's answer, r4 the request; stock needs r5 0 after this and loads r0..r3 again."""
-    return (f"movs r5,#{DEPTH_8};cmp r0,#1;bne h10_put;{n(get)}cbz r0,h10_put;ldr r0,[r0];cmp r0,#{ui.FRAMES};bne h10_put;"
+    return (f"movs r5,#{DEPTH_8};cmp r0,#1;bne h10_put;{n(on)}cbz r0,h10_put;"
             f"movs r5,#{DEPTH_10};h10_put:strb.w r5,[r4,#{REQUEST_DEPTH}];movs r5,#0;ldr.w pc,={REQUEST_RESUME | 1};")
 
 
-def frame_source(get):
+def frame_source():
     """r5 the frame to describe, r8 the control block, [sp] the frame's address in the pool.
 
     Same test as the stock 10-bit branch. A 10-bit frame gets its new address before stock
@@ -220,9 +204,7 @@ def frame_source(get):
             f"subs r2,#{IN_POOL};{c('r1', SPARE_STEP)}{c('r6', SPARE)}b h10_place;"
             f"h10_pool:lsls r1,r1,#1;"
             f"h10_place:mla r0,r2,r1,r6;str r0,[r4];"
-            f"{build}ldr r0,[r5,#0x2c];{c('r1', CHROMA_10)}adds r0,r0,r1;str r0,[r5,#0x30];"
-            f"{n(get)}cbz r0,h10_done;ldr r1,[r0,#{ui.FRAMES_BUILT}];adds r1,#1;str r1,[r0,#{ui.FRAMES_BUILT}];"
-            f"b h10_done;"
+            f"{build}ldr r0,[r5,#0x2c];{c('r1', CHROMA_10)}adds r0,r0,r1;str r0,[r5,#0x30];b h10_done;"
             f"h10_8:movs r0,#1;strb.w r0,[r8,#{FRAME_DEPTH}];{build}"
             f"movs r0,#0;strb.w r0,[r8,#{FRAME_DEPTH}];b h10_done;"
             f"h10_stock:{build}"
@@ -249,18 +231,16 @@ def settings_source():
 
 
 def add(plan):
-    """After m900 (its hook on the same entry is kept) and the menu framework (the row's state)."""
-    get = getattr(plan, 'hdmi10_get', None)
-    if not get:
-        raise ValueError('hdmi-10bit needs its menu page (the menu framework)')
+    """After m900 (its hook on the same entry is kept) and the menu framework (hdmi_10bit_ui.prepare_state)."""
+    if not getattr(plan, 'hdmi10', None):
+        raise ValueError('hdmi-10bit needs the menu framework')
+    on = plan.hdmi10['on']
     im = plan.image
     if im.read(GETTER, len(GETTER_STOCK)) != GETTER_STOCK:
         raise ValueError('Unexpected stock settings read entry')
     for address, code in STOCK.items():
         if im.read(address, len(code) // 2) != bytes.fromhex(code):
             raise ValueError(f'hdmi-10bit: unexpected stock code at {address:#x}')
-    if im.words(0x104556FC, 1)[0] != ui.OUTPUT_STATE:
-        raise ValueError('hdmi-10bit: unexpected stock HDMI state address')
     entry = im.words(POOL_ENTRY, 5)
     if (entry[1], entry[2], entry[4]) != (POOL_FRAMES * POOL_FRAME, POOL_FRAME, POOL):
         raise ValueError('hdmi-10bit: unexpected stock HDMI frame memory')
@@ -269,22 +249,19 @@ def add(plan):
         raise ValueError('hdmi-10bit: unexpected stock line memory')
     previous = _take_over_getter(plan)
     hook = plan.alloc(bytes(HOOK_SIZE))
-    plan.put(hook, assemble(hook_source(get, previous), hook, HOOK_SIZE))
+    plan.put(hook, assemble(hook_source(on, previous), hook, HOOK_SIZE))
     plan.edit(GETTER, OUR_JUMP_PREFIX + struct.pack('<I', hook | 1),
-              f'hdmi-10bit: read {DEPTH_KEY:#06x} as 10-bit while the row is on', GETTER_STOCK)
-    counter = plan.alloc(bytes(COUNTER_SIZE))
-    plan.put(counter, assemble(counter_source(get), counter, COUNTER_SIZE))
-    plan.edit(SET_OUTPUT, jump(SET_OUTPUT, counter), 'hdmi-10bit: count the 10-bit requests', SET_OUTPUT_STOCK)
+              f'hdmi-10bit: read {DEPTH_KEY:#06x} as chosen in the menu', GETTER_STOCK)
     guard = plan.alloc(bytes(GUARD_SIZE))
-    plan.put(guard, assemble(guard_source(get), guard, GUARD_SIZE))
+    plan.put(guard, assemble(guard_source(on), guard, GUARD_SIZE))
     plan.edit(GUARD_SITE, jump(GUARD_SITE, guard, len(GUARD_STOCK)), 'hdmi-10bit: 8-bit frames unless 1080p movie', GUARD_STOCK)
     request = plan.alloc(bytes(REQUEST_SIZE))
-    plan.put(request, assemble(request_source(get), request, REQUEST_SIZE))
+    plan.put(request, assemble(request_source(on), request, REQUEST_SIZE))
     plan.edit(REQUEST_SITE, jump(REQUEST_SITE, request, len(REQUEST_STOCK)),
-              'hdmi-10bit: ask live view for 10-bit only with 10-bit frames', REQUEST_STOCK)
+              'hdmi-10bit: ask live view for 10-bit frames only when chosen', REQUEST_STOCK)
     plan.edit(LIST_SITE, LIST_8BIT, 'hdmi-10bit: the menu value list stays 8-bit', LIST_STOCK)
     frame = plan.alloc(bytes(FRAME_HOOK_SIZE))
-    plan.put(frame, assemble(frame_source(get), frame, FRAME_HOOK_SIZE))
+    plan.put(frame, assemble(frame_source(), frame, FRAME_HOOK_SIZE))
     plan.edit(FRAME_HOOK, jump(FRAME_HOOK, frame, len(FRAME_HOOK_STOCK)),
               'hdmi-10bit: memory for 10-bit HDMI frames', FRAME_HOOK_STOCK)
     lines = plan.alloc(bytes(LINES_SIZE))
@@ -295,8 +272,9 @@ def add(plan):
     plan.put(settings, assemble(settings_source(), settings, SETTINGS_SIZE))
     plan.edit(SETTINGS_SITE, jump(SETTINGS_SITE, settings, len(SETTINGS_STOCK)),
               'hdmi-10bit: keep the 10-bit depth in the settings of each frame', SETTINGS_STOCK)
+    ui.add_menu(plan)
     plan.features['hdmi_10bit'] = dict(
-        key=hex(DEPTH_KEY), hook=hex(hook | 1), counter=hex(counter | 1), guard=hex(guard | 1), request=hex(request | 1),
+        key=hex(DEPTH_KEY), hook=hex(hook | 1), guard=hex(guard | 1), request=hex(request | 1),
         frame_hook=hex(frame | 1), lines_hook=hex(lines | 1),
         settings_hook=hex(settings | 1), chained=previous and hex(previous | 1),
-        default='OFF (stock 8-bit)', saved=False, stored_setting_unchanged=True, camera_verified=False)
+        default='8 bit (stock)', stored_setting_stays_8bit=True, camera_verified=False)

@@ -108,7 +108,7 @@ The presets below are not included in `full` and can be selected individually or
 | `battery-percent` | Experimental: displays exact battery percentage on the photo live-view battery icon (red at ≤20%); always on | — |
 | `net-priority` | Experimental: network priority menu (Stock / Higher / Aggressive) for Wi-Fi / PTP-IP tasks | — |
 | `af-priority` | Experimental: raises CONTAF / AF_AREA task priorities for AF-C (full-flash builds only) | — |
-| `hdmi-10bit` | Experimental: HDMI 10-bit output test menu (8-bit stock / 10-bit output only / 10-bit frames in 1080p video) with the display support and current output; 8-bit by default, not saved, stock again after power-off; cannot be combined with `net-priority` | [Doc](docs/hdmi-10bit.md), on a camera the HDMI picture is fine and the green bands are gone; at 10-bit the icons on the camera screen were skewed and the frames held only 8 significant bits (fixes for both not yet tried on a camera) |
+| `hdmi-10bit` | Experimental: 10-bit HDMI output. In the stock menu as on the Z6: Setup → HDMI → Advanced → Output data depth (8 bit / 10 bit). 1080p video live view goes out at 10-bit, 4K frames stay 8-bit; with 10 bit and a display that supports it, photos and 4K, 120p/100p and slow-motion recording are off; 8 bit by default, the choice is saved on the card | [Doc](docs/hdmi-10bit.md), on a camera the picture and the camera screen are right at 1080p and saved frames hold 10 significant bits; the stock menu entry has not been on a camera yet, and whether the signal on the wire is 10-bit is not verified |
 
 > Note: the former standalone `imu-embedding` preset has been integrated into `gyro-evr` as a menu toggle and is kept as a legacy alias for `gyro-evr`. See [Gyroflow metadata](docs/imu-embedding.md).
 

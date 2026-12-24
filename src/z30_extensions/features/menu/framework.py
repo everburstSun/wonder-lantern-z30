@@ -27,7 +27,7 @@ from .slots import BLOCKS, check_refresh, shared
 CATEGORIES = (('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl', 'precap', 'live')),
               ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'grain', 'stamp')),
               ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'star', 'portrait')),
-              ('video', 'Video', ('bitrate', 'gyro', 'hdmi10')),
+              ('video', 'Video', ('bitrate', 'gyro')),
               ('sound', None, ('sound',)),
               ('net', None, ('netpr',)),     # v96: network priority, always a root row
               ('lab', 'Experimental', ('modules', 'mods')))
@@ -247,7 +247,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      render=sizes['render'] + 64)
     # Research builds keep their single-purpose page inside the custom menu only.
     present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin,
-               portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, star=star, isodbl=isodbl, precap=precapture, live=live_photo, og=open_gate, hdmi10=hdmi10, sound=sound and grouped).items() if on}
+               portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, star=star, isodbl=isodbl, precap=precapture, live=live_photo, og=open_gate, sound=sound and grouped).items() if on}
     root_keys, categories = root_layout(present) if grouped else ([], [])
     card = bool(getattr(plan, 'card', False))
     status = None
@@ -273,7 +273,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk)[key] for key in menu[3]))
     if native_menus or cmos_window or open_gate:
-        sizes.update(row=1024 if open_gate or hdmi10 else 768)   # full already fills 768
+        sizes.update(row=1024 if open_gate else 768)
     if native_menus:
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128
@@ -500,10 +500,6 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Network priority (v96): always a root row; the IMU tick applies it.
         from ..connect import net_priority_ui as npu
         register('netpr', npu, npu.ROWS, restore=('netpr_restore',))
-    if hdmi10:
-        # HDMI 10-bit test (docs/hdmi-10bit.md): a row of the video category, never saved.
-        from ..video import hdmi_10bit_ui as hdu
-        register('hdmi10', hdu, hdu.ROWS)
     # State-only blocks: no page, only bytes after the pages and a restore call in ensure.
     states = []
     if imenu:
@@ -511,6 +507,11 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         from ..photo import imenu_page2 as ip
         states.append(ip.prepare_state(plan, f, allocation_size,
                                        items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin)))
+        allocation_size = states[-1]['allocation_size']
+    if hdmi10:
+        # HDMI output data depth (docs/hdmi-10bit.md): its row is in the stock HDMI menu.
+        from ..video import hdmi_10bit_ui as hdu
+        states.append(hdu.prepare_state(plan, f, allocation_size))
         allocation_size = states[-1]['allocation_size']
     by_key = {page['key']: page for page in pages}
     # Scan stock row IDs now: direct rows need theirs before the row hook assembles.

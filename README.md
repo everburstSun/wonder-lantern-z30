@@ -108,7 +108,7 @@ Wonder Lantern Z30 是 WonderLantern 组织面向 **Nikon Z30 C 1.20** 的固件
 | `battery-percent` | 实验性：照片取景电池图标显示精确电量百分比（≤20% 变红），常开 | — |
 | `net-priority` | 实验性：网络优先级菜单（默认 / 较高 / 激进），调节 Wi-Fi / PTP-IP 任务优先级 | — |
 | `af-priority` | 实验性：提升连续对焦任务 CONTAF / AF_AREA 优先级（仅整机刷写） | — |
-| `hdmi-10bit` | 实验性：HDMI 10-bit 输出测试菜单（8-bit 原厂 / 仅输出 10-bit / 1080p 视频的 10-bit 画面），显示外接设备支持和当前输出；默认 8-bit，不保存，关机即恢复原厂；不能与 `net-priority` 同选 | [文档](docs/hdmi-10bit.md)，实机：HDMI 画面正常，绿色横条已修复；10-bit 时机身屏图标错位、有效精度只有 8 位，这两处修复待上机 |
+| `hdmi-10bit` | 实验性：HDMI 10-bit 输出。与 Z6 相同，在原厂菜单 设定 → HDMI → 高级 → 输出数据深度（8位 / 10位）；1080p 视频取景以 10-bit 输出，4K 画面仍是 8-bit；选 10位且外接设备支持时不能拍照，也不能录制 4K、120p/100p 和慢动作；默认 8位，选择保存在存储卡 | [文档](docs/hdmi-10bit.md)，实机：1080p 的画面和机身屏显示正常，存帧确认 10 位有效；原厂菜单里的入口还没有上机，线上信号是否为 10-bit 未验证 |
 
 > 注：早期独立的 `imu-embedding` 预设已整合为 `gyro-evr` 菜单内的 Gyroflow 元数据开关，现作为 `gyro-evr` 的兼容别名保留。详情见[Gyroflow 元数据文档](docs/imu-embedding.md)。
 

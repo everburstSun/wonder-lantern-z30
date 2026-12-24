@@ -62,8 +62,6 @@ def resolve_presets(preset='full'):
         raise ValueError('custom-disp replaces liveview-dual: choose one')
     if 'custom-disp' in features and 'level-type-a' in features:
         raise ValueError('custom-disp includes per-page Type A level: do not also select level-type-a')
-    if 'hdmi-10bit' in features and 'net-priority' in features:
-        raise ValueError('hdmi-10bit and net-priority share one menu row: choose one')
     return list(dict.fromkeys(selected)), [f for f in FEATURE_ORDER if f in features]
 
 
@@ -354,7 +352,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         from .features.photo.battery_percent import add
         add(plan)
     if 'hdmi-10bit' in features:
-        # After m900 and the framework: chains m900's settings-read hook, reads the page's state.
+        # After m900 and the framework: chains m900's settings-read hook, reads the menu's state.
         from .features.video.hdmi_10bit import add
         add(plan)
     if (card and ready_banner) or ready_banner == 'qemu-test':

@@ -1,144 +1,207 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
-"""HDMI 10-bit page: OFF (stock) / output only / output and frames, and what came of it.
+"""Setup menu -> HDMI -> Advanced -> Output data depth: 8 bit / 10 bit, as on the Z6.
 
-Rows 0..2 are the choice; it is not saved, so every power-on starts at OFF. "Output only"
-sends the usual 8-bit frames over a 10-bit output; "frames" makes the frames 10-bit too, in
-1080p movie mode (hdmi_10bit.py). Rows 3..5 only show what the camera did with it: the
-display reports 10-bit support, the depth the HDMI output has now, and whether stock code
-asked for 10-bit since the choice was made (live view in movie mode does) and made 10-bit
-frames. OK on rows 3 and 4 reads them again; OK on row 5 writes the last frames to the card
-(hdmi_10bit_dump.py) and shows Saved or Failed until the page is opened again.
+Z30 C1.20 still has the Z6 row: the Advanced page lists it with its value icons, the page
+behind it has both options, their handlers and the "?" help. When the page opens, stock hides
+the row (with N-Log and View assist, which stay hidden) and every text of it is "Disable". So:
+  - the row is shown, and the page uses the stock geometry for three rows, which nothing else
+    uses, instead of the one for two;
+  - copies of the two control lists and of the option page's layout name our own texts
+    (menu/texts.py);
+  - the two option handlers differ from stock (and from the Z6, whose code is the same) only
+    in where they keep the choice; the popup after 10 bit is the stock one with our text.
 
-A new choice is applied as the stock HDMI output resolution rows do it (0x104CFD44):
-only with the output running, set the mode again (0x104554A6, which asks the stock
-predicate for the depth), then redraw.
+The choice is never written to the camera's own setting, key 0x146D: stock C1.20 has the
+fault described in hdmi_10bit.py and no row to go back to 8 bit. It is kept in the menu state
+block and in Z30/WL.CFG, and either choice writes 8 bit to the stored setting. Stock code that
+reads the setting (value icon, focus on the option page, the HDMI code) gets the choice from
+the hook in hdmi_10bit.py.
 
-State after the 44-byte page object: +0 row (0 OFF, 1 output only, 2 frames), +4 unused (the
-framework sets it to -1), +8 10-bit requests, +12 10-bit frames described (hdmi_10bit.py
-counts both), +16 the last save (0 none, 1 failed, 2 written).
-
-Text slots: the page borrows pool choice6 while it is open; the root label and value take
-the two of the network priority page, so the two features exclude each other.
+State word: 0 8 bit, 1 10 bit, 2 10 bit read from the card, not used yet. The card is read
+about three seconds after power-on. If the camera is by then showing video on a connected
+HDMI display, live view has started at 8 bit and would change the frames alone; 10 bit
+then waits until live view stops (menu, playback), the display is disconnected or the camera
+leaves movie mode.
 """
 import struct
-from ...assembly import assemble, constant as c, invoke as n
-from ..menu.slots import BLOCKS, shared_choice_multi
-from ..menu.ui import list_top
-from . import hdmi_10bit_dump as dump
 
-PAGE_INDEX = 997               # 996 open gate
-OFF, OUTPUT_ONLY, FRAMES = 0, 1, 2
-SUPPORT, OUTPUT, REQUESTED = 3, 4, 5
-LABELS = ('8-bit (stock)', '10-bit output only', '10-bit frames (1080p)', 'Display: 10-bit', 'HDMI output',
-          'Requested (OK: save)')
-TRANSLATIONS = {
-    '8-bit (stock)': ('8-bit（原厂）', '8-bit（原廠）'),
-    '10-bit output only': ('仅输出 10-bit', '僅輸出 10-bit'),
-    '10-bit frames (1080p)': ('10-bit 画面（1080p）', '10-bit 畫面（1080p）'),
-    'Display: 10-bit': ('外接设备支持 10-bit', '外接裝置支援 10-bit'),
-    'HDMI output': ('当前 HDMI 输出', '目前 HDMI 輸出'),
-    'Requested (OK: save)': ('已请求（按 OK 存帧）', '已請求（按 OK 存影格）'),
-    'Yes': ('是', '是'), 'No': ('否', '否'),
-    'Output only': ('仅输出', '僅輸出'), 'Output': ('仅输出', '僅輸出'), 'Frames': ('含画面', '含畫面'),
-    'Saved': ('已保存', '已儲存'), 'Failed': ('失败', '失敗'),
-}
-TITLE = 'HDMI 10-bit'
-VALUES = ('No', 'Yes', '--', '8-bit', '10-bit', 'Output', 'Frames', 'Failed', 'Saved')      # the column fits six letters
-NO, YES, NONE, BITS_8, BITS_10, SENT, FRAMED, FAILED, SAVED = range(len(VALUES))
-CURRENT = ('OFF', 'Output only', '10-bit')       # the root row's value for each choice
-ROWS = len(LABELS)
-TITLE_SLOT, LABEL_SLOT, MARK_SLOT = shared_choice_multi('hdmi10')
-ROOT_SLOT, CURRENT_SLOT = BLOCKS['netpr_root'][0], BLOCKS['netpr_value'][0]
-STATE_BYTES = 20
-REQUESTS, FRAMES_BUILT, SAVE = 8, 12, 16   # state words: 10-bit requests, 10-bit frames since the choice, last save
+from ...assembly import assemble, constant as c, invoke as n, jump
+from ..menu import texts
 
+EIGHT, TEN, WAITING = 0, 1, 2
+STATE_BYTES = 4
+TAG = 0x31444857               # 'WHD1' in Z30/WL.CFG: the choice, three zero words
+DEPTH_KEY, STORED_8BIT = 0x146D, 1
+
+MOVIE_LIVE_VIEW = 0x1045B2CA   # () -> 1: movie mode and the live-view service runs
 HDMI_CONNECTED = 0x1045B5DC    # () -> 1 while a display is connected (key 0x3500)
-DISPLAY_DEPTHS = 0x1045542A    # (mode, out[4]) -> 1; out[1]: the display takes 10-bit
-OUTPUT_READY = 0x10453E2A      # () -> not 0: the HDMI output runs (gate of the stock rows)
-APPLY_MODE = 0x104554A6        # (1, 0): set resolution and depth again, menu on screen
-REDRAW, REDRAW_CHECK = 0x10453FAC, 0x10453AC3
-OUTPUT_STATE = 0xC18200B8      # +0x38 mode, +0x3C depth (1: 10-bit) last sent to the driver
-SIZES = dict(hdmi10_get=48, hdmi10_value=256, hdmi10_labels=128, hdmi10_page_labels=288, hdmi10_open=160,
-             hdmi10_apply=96, hdmi10_save=dump.SIZE, hdmi10_action=288)
+SET_SETTING = 0x10465990       # (key, value)
+MS_CLOCK, LOAD_AFTER_MS = 0xC18EB098, 3000
+UI_SERVICE_PHASE = 0xC181F6FC
+
+# The Advanced page and the page of the row: RAM metadata (flags, geometry, layout, controls,
+# events, rows). A control is 28 bytes (+0 label, +4 help, +8 help title, +24 ID), a layout entry 32.
+ADVANCED, OPTIONS = 0xC1875AB8, 0xC1875B00
+ADVANCED_CONTROLS, OPTIONS_CONTROLS, OPTIONS_LAYOUT = 0x113DE35C, 0x113DE474, 0x113D7784
+CONTROL_BYTES, LAYOUT_BYTES = 28, 4 * 32          # the layout's last entry ends it
+ROW, ROW_ID, OPTION_IDS = 2, 0x1FB8, (0x1FB9, 0x1FBA)
+PLACEHOLDER, HDMI = 0x40B, 0x255                  # stock texts: "Disable", "HDMI"
+GEOMETRY_LITERAL, TWO_ROWS, THREE_ROWS = 0x104D0250, 0x114717E4, 0x114717F4
+HIDE_ROW, HIDE, SHOW = 0x104CFF2A, bytes.fromhex('0122'), bytes.fromhex('0022')      # movs r2,#1 / #0
+CHOOSE_8, CHOOSE_10 = 0x104D03B8, 0x104D03CE      # handlers of the two options
+CHOOSE_8_STOCK = bytes.fromhex('0121' '41f26d40' '10b5')              # movs r1,#1; movw r0,#0x146d; push {r4,lr}
+CHOOSE_10_STOCK = bytes.fromhex('0021' '41f26d40' '10b5' '95f7dbfa')  # movs r1,#0; the same; bl SET_SETTING
+AFTER_CHOICE = 0x1042AAC0      # (2): the depth decides which screens stay on
+POPUP, POPUP_ID, POPUP_READY = 0x1051A626, 0x116, 0x10453AFD
+POPUP_SHOWN = 0x104D03E8       # stock goes on here: draw, wait for a key or ten seconds, close
+STOCK = {
+    0x104CFF18: 'cd48',                                         # the page takes the geometry of the literal
+    0x104CFF1C: '41f6b871',                                     # ROW_ID, then HIDE_ROW
+    0x1051A966: '08b56f49012300916c49703101eb401201461846fff754fe',   # how stock calls the popup
+    POPUP_SHOWN: 'ff48',
+    MOVIE_LIVE_VIEW: '10b50024fff7d6ff30b141f68c000af054fb012800d10124',
+    HDMI_CONNECTED: '43f2005010b50af0cff9012800d0',
+}
+
+NAME, OPTION_8, OPTION_10, HELP, NOTICE, UNSAVED = range(6)
+LIMITS = '·3840x2160; 30p/25p/24p\n·1920x1080; 120p/100p\n·1920x1080; 30p x4, 25p x4,\n  24p x5 '
+TEXTS = (                      # (stock text to look like, English, Simplified, Traditional)
+    (0x3ED, 'Output data depth', '输出数据深度', '輸出數據深度'),
+    (0x3EF, ' 8 bit', ' 8位', ' 8 bit'),
+    (0x3EF, '10 bit', '10位', '10 bit'),
+    (0x0CE, 'Output data depth:\n'
+            'With [10 bit] and a 10-bit HDMI\ndevice, videos cannot be recorded at\n'
+            + LIMITS + '(slow-motion)\n'
+            'and photos cannot be taken in\n1080p video mode. Saved on the\nmemory card.',
+            '输出数据深度：\n'
+            '选择[10位]且HDMI设备也支持10位\n时，无法拍摄以下规格的视频：\n'
+            + LIMITS + '(慢动作)\n'
+            '1080p视频模式下也无法拍摄照片。\n此设定保存在存储卡中。',
+            '輸出數據深度：\n'
+            '選擇[10 bit]且HDMI裝置也支援\n10 bit時，無法以下列設定拍攝影片：\n'
+            + LIMITS + '(慢速)\n'
+            '1080p影片模式下也無法拍攝照片。\n此設定儲存於記憶卡中。'),
+    (0x67C, 'HDMI output set to [10 bit].\nWith a 10-bit device, videos\ncannot be recorded at some\n'
+            '[Frame size/frame rate]\nsettings. (See Help.)',
+            'HDMI输出已设为[10位]。\nHDMI设备也支持10位时，\n部分[画面尺寸/帧频]设定\n无法拍摄视频。\n(详情请参阅“帮助”)',
+            'HDMI輸出已設為[10 bit]。\nHDMI裝置也支援10 bit時，\n部分[畫面大小/每秒幅數]\n設定無法拍攝影片。\n(詳情請參閱說明)'),
+    (0x67C, 'The setting was not saved and\nwill be lost at power-off.\nCheck the memory card.',
+            '设定未能保存，\n关机后将失效。\n请检查存储卡。', '設定未能儲存，\n關機後將失效。\n請檢查記憶卡。'),
+)
+SIZES = dict(on=112, restore=96, choose=128, option=128, load=80)
 
 
-def prepare(plan, f, resources, allocation_size):
-    for name, size in SIZES.items():
-        f[name] = plan.alloc(bytes(size))
-    page_offset, state_offset = allocation_size, allocation_size + 44
-    text = lambda english: resources.alloc(english, TRANSLATIONS.get(english))
-    title, empty, mark = text(TITLE), text(''), text('*')
-    labels = plan.alloc(struct.pack(f'<{ROWS}I', *map(text, LABELS)))
-    values = plan.alloc(struct.pack(f'<{len(VALUES)}I', *map(text, VALUES)))
-    current = plan.alloc(struct.pack(f'<{len(CURRENT)}I', *map(text, CURRENT)))
-    call = lambda name: n(f[name])
-    put = lambda slot: f"{c('r1',slot)}movs r2,#0;{call('text')}"
-    # r4: the row chosen, OFF without state.
-    choice = f"{call('hdmi10_get')}movs r4,#{OFF};cbz r0,ready;ldr r4,[r0];cmp r4,#{FRAMES};it hi;movhi r4,#{OFF};ready:"
-    codes = {}
-    codes['hdmi10_get'] = f'''push {{r4,lr}};{call('get')}cbz r0,done;
-        {c('r1',state_offset)}add r0,r0,r1;done:pop {{r4,pc}};'''
-    # r0 row 3..5 -> r0 its text. The support and output rows mean nothing without a display.
-    codes['hdmi10_value'] = f'''push {{r4,r5,lr}};sub sp,#20;mov r4,r0;movs r5,#{NONE};
-        cmp r4,#{REQUESTED};bne hdmi;
-        {call('hdmi10_get')}cmp r0,#0;beq out;ldr r1,[r0,#{SAVE}];subs r1,#1;cmp r1,#1;bhi asked;adds r5,r1,#{FAILED};b out;
-        asked:movs r5,#{NO};ldr r1,[r0,#{REQUESTS}];cmp r1,#0;beq out;
-        ldr r1,[r0,#{FRAMES_BUILT}];cmp r1,#0;ite eq;moveq r5,#{SENT};movne r5,#{FRAMED};b out;
-        hdmi:{n(HDMI_CONNECTED)}cmp r0,#0;beq out;{c('r0',OUTPUT_STATE)}
-        cmp r4,#{OUTPUT};bne support;
-        ldr r0,[r0,#0x3c];cmp r0,#1;ite eq;moveq r5,#{BITS_10};movne r5,#{BITS_8};b out;
-        support:ldr r0,[r0,#0x38];mov r1,sp;movs r2,#0;movs r3,#0;{n(DISPLAY_DEPTHS)}
-        cbz r0,out;ldr r0,[sp,#4];cmp r0,#1;ite eq;moveq r5,#{YES};movne r5,#{NO};
-        out:{c('r0',values)}ldr r0,[r0,r5,lsl #2];add sp,#20;pop {{r4,r5,pc}};'''
-    # Every extension page draw: only the root label and value.
-    codes['hdmi10_labels'] = f'''push {{r4,lr}};
-        {c('r0',title)}{put(ROOT_SLOT)}
-        {choice}{c('r0',current)}ldr r0,[r0,r4,lsl #2];{put(CURRENT_SLOT)}
-        movs r0,#0;pop {{r4,pc}};'''
-    codes['hdmi10_page_labels'] = f'''push {{r4-r6,lr}};
-        {c('r0',title)}{put(TITLE_SLOT)}{call('hdmi10_labels')}
-        {choice}movs r5,#0;
-        loop:{c('r0',labels)}ldr r0,[r0,r5,lsl #2];{c('r1',LABEL_SLOT)}add r1,r1,r5;movs r2,#0;{call('text')}
-        cmp r5,#{FRAMES};bhi status;
-        {c('r0',empty)}cmp r5,r4;bne show;{c('r0',mark)}b show;
-        status:mov r0,r5;{call('hdmi10_value')}
-        show:{c('r1',MARK_SLOT)}add r1,r1,r5;movs r2,#0;{call('text')}
-        adds r5,#1;cmp r5,#{ROWS};bne loop;
-        movs r0,#0;pop {{r4-r6,pc}};'''
-    codes['hdmi10_open'] = f'''push {{r4,lr}};{call('ensure')}cmp r0,#0;beq done;{list_top(page_offset)}
-        {call('hdmi10_get')}movs r1,#0;str r1,[r0,#{SAVE}];
-        {call('hdmi10_page_labels')}movs r0,#2;{c('r1',PAGE_INDEX)}{n(0x1045F732)}
-        {call('get')}{c('r1',page_offset)}add r0,r0,r1;
-        HDMI10_IDS;ldr r1,[r1];{n(0x1045D54C)}
-        done:movs r0,#0;pop {{r4,pc}};'''
-    codes['hdmi10_apply'] = f'''push {{r4,lr}};{n(OUTPUT_READY)}cbz r0,done;
-        movs r1,#0;movs r0,#1;{n(APPLY_MODE)}
-        {c('r0',REDRAW_CHECK)}movs r1,#3;movs r2,#7;{n(REDRAW)}
+def on_source(f, offset):
+    """() -> 1 while 10 bit is in use. Any task, also inside a settings read (reads take no lock)."""
+    return f'''push {{r4,lr}};{n(f['get'])}cbz r0,no;{c('r1', offset)}add r4,r0,r1;
+        ldr r0,[r4];cmp r0,#{TEN};beq yes;cmp r0,#{WAITING};bne no;
+        {n(MOVIE_LIVE_VIEW)}cbz r0,start;{n(HDMI_CONNECTED)}cbnz r0,no;
+        start:mov r0,r4;movs r1,#{WAITING};movs r2,#{TEN};{n(f['cas'])}ldr r0,[r4];cmp r0,#{TEN};bne no;
+        yes:movs r0,#1;pop {{r4,pc}};no:movs r0,#0;pop {{r4,pc}};'''
+
+
+def restore_source(f, offset):
+    """Called when the state block is made (zeroed, so 8 bit)."""
+    return f'''push {{r4,lr}};sub sp,#16;{n(f['get'])}cbz r0,done;{c('r1', offset)}add r4,r0,r1;
+        {c('r0', TAG)}mov r1,sp;{n(f['cfg_read'])}cmp r0,#1;bne done;
+        ldr r0,[sp];cmp r0,#{TEN};bne done;movs r0,#{WAITING};str r0,[r4];
+        done:movs r0,#0;add sp,#16;pop {{r4,pc}};'''
+
+
+def choose_source(f, offset):
+    """(EIGHT / TEN) -> 1 when it is saved as well."""
+    return f'''push {{r4,r5,lr}};sub sp,#20;mov r4,r0;{n(f['ensure'])}cbz r0,out;
+        {c('r1', offset)}str r4,[r0,r1];dmb ish;
+        str r4,[sp];movs r1,#0;str r1,[sp,#4];str r1,[sp,#8];str r1,[sp,#12];
+        {c('r0', TAG)}mov r1,sp;{n(f['cfg_write'])}mov r5,r0;
+        movw r0,#{DEPTH_KEY};movs r1,#{STORED_8BIT};{n(SET_SETTING)}mov r0,r5;
+        out:add sp,#20;pop {{r4,r5,pc}};'''
+
+
+def option_source(choose, notice, unsaved):
+    """Both option handlers: 8 bit enters at +0, 10 bit at +4. Leaves as the stock ones do."""
+    return f'''movs r0,#{EIGHT};b go;movs r0,#{TEN};
+        go:push {{r4,lr}};mov r4,r0;{n(choose)}cbz r0,failed;
+        cmp r4,#{TEN};mov.w r4,#0;bne route;{c('r4', notice)}b route;
+        failed:{c('r4', unsaved)}
+        route:movs r0,#2;{n(AFTER_CHOICE)}cbz r4,done;
+        sub sp,#8;{c('r0', POPUP_READY)}str r0,[sp];mov r2,r4;movw r1,#{POPUP_ID};movs r3,#1;movs r0,#1;{n(POPUP)}
+        add sp,#8;ldr.w pc,={POPUP_SHOWN | 1};
         done:pop {{r4,pc}};'''
-    codes['hdmi10_action'] = f'''push {{r4-r6,lr}};mov r4,r0;
-        ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;cmp r5,#{ROWS - 1};bhi done;
-        cmp r5,#{REQUESTED};bne choose;
-        {call('hdmi10_get')}cmp r0,#0;beq done;mov r6,r0;{call('hdmi10_save')}adds r0,#1;str r0,[r6,#{SAVE}];b show;
-        choose:cmp r5,#{FRAMES};bhi show;
-        {call('hdmi10_get')}cmp r0,#0;beq done;
-        ldr r1,[r0];cmp r1,r5;beq show;str r5,[r0];movs r1,#0;str r1,[r0,#{REQUESTS}];str r1,[r0,#{FRAMES_BUILT}];str r1,[r0,#{SAVE}];dmb ish;{call('hdmi10_apply')}
-        show:{call('hdmi10_page_labels')}movs r0,#2;{c('r1',PAGE_INDEX)}{n(0x1045F732)}
-        mov r0,r4;HDMI10_IDS;ldr r1,[r1,r5,lsl #2];{n(0x1045D54C)}
-        done:movs r0,#0;pop {{r4-r6,pc}};'''
-    codes['hdmi10_save'] = dump.source(f['hdmi10_get'], dump.prepare(plan))
-    plan.hdmi10_get = f['hdmi10_get']
-    return dict(page_offset=page_offset, state_offset=state_offset,
-                allocation_size=state_offset + STATE_BYTES, codes=codes)
 
 
-def finish(plan, f, extension, identifiers):
-    ids = c('r1', plan.alloc(struct.pack(f'<{ROWS}I', *identifiers)))
-    for name, source in extension['codes'].items():
-        plan.put(f[name], assemble(source.replace('HDMI10_IDS;', ids), f[name], SIZES[name]))
-    plan.features['hdmi_10bit_control'] = dict(
-        default=LABELS[OFF], page_index=PAGE_INDEX, page_offset=extension['page_offset'],
-        state_offset=extension['state_offset'], settings_file=None, rows=list(LABELS), values=list(VALUES),
-        text_slots=dict(title=TITLE_SLOT, root=ROOT_SLOT, labels=LABEL_SLOT, marks=MARK_SLOT, current=CURRENT_SLOT),
-        functions={k: hex(f[k] | 1) for k in SIZES}, camera_verified=False)
+def load_source(f):
+    """Flash builds, on every tick of the IMU task: make the state block once the camera is up."""
+    return f'''push {{r4,lr}};{n(f['get'])}cbnz r0,done;
+        {c('r0', MS_CLOCK)}ldr r0,[r0];{c('r1', LOAD_AFTER_MS)}cmp r0,r1;blo done;
+        {c('r0', UI_SERVICE_PHASE)}ldrb r0,[r0];cbz r0,done;{n(f['ensure'])}
+        done:pop {{r4,pc}};'''
+
+
+def place(plan, source, size):
+    address = plan.alloc(bytes(size))
+    plan.put(address, assemble(source, address, size))
+    return address
+
+
+def prepare_state(plan, f, offset):
+    """Framework hook: the state word and what reads it from the card (as photo/imenu_page2.py)."""
+    functions = dict(on=place(plan, on_source(f, offset), SIZES['on']),
+                     restore=place(plan, restore_source(f, offset), SIZES['restore']),
+                     choose=place(plan, choose_source(f, offset), SIZES['choose']))
+    if not getattr(plan, 'card', False):          # card builds make the block when the card file loads
+        functions['load'] = place(plan, load_source(f), SIZES['load'])
+        plan.imu_extras = list(getattr(plan, 'imu_extras', ())) + [functions['load']]
+    plan.hdmi10 = functions
+    plan.features['hdmi_10bit_menu'] = dict(
+        state_offset=offset, settings_file='Z30/WL.CFG', magic=hex(TAG), default='8 bit',
+        functions={k: hex(v | 1) for k, v in functions.items()})
+    return dict(key='hdmi10', offset=offset, allocation_size=offset + STATE_BYTES,
+                restore=(functions['restore'],), functions=functions)
+
+
+def add_menu(plan):
+    """After the framework: the row, the option page and its handlers."""
+    im = plan.image
+    for address, code in STOCK.items():
+        if im.read(address, len(code) // 2) != bytes.fromhex(code):
+            raise ValueError(f'hdmi-10bit: unexpected stock menu code at {address:#x}')
+    row = ADVANCED_CONTROLS + ROW * CONTROL_BYTES
+    if (im.words(ADVANCED + 12, 1)[0], im.words(row, 3), im.words(row + 24, 1)[0]) != (
+            ADVANCED_CONTROLS, (PLACEHOLDER, PLACEHOLDER, HDMI), ROW_ID):
+        raise ValueError('hdmi-10bit: unexpected stock HDMI Advanced page')
+    if im.words(OPTIONS + 8, 2) != (OPTIONS_LAYOUT, OPTIONS_CONTROLS) or any(
+            (im.words(at, 1)[0], im.words(at + 24, 1)[0]) != (PLACEHOLDER, ident)
+            for at, ident in zip((OPTIONS_CONTROLS, OPTIONS_CONTROLS + CONTROL_BYTES), OPTION_IDS)):
+        raise ValueError('hdmi-10bit: unexpected stock output data depth page')
+    if im.words(THREE_ROWS, 1)[0] != 3:
+        raise ValueError('hdmi-10bit: unexpected stock geometry for three rows')
+    first = texts.add(plan, TEXTS)
+    word = lambda value: struct.pack('<I', value)
+    text = lambda number: word(first + number)
+    placeholder = word(PLACEHOLDER)
+    at = ROW * CONTROL_BYTES
+    advanced = plan.copy_table(ADVANCED_CONTROLS, 5 * CONTROL_BYTES, (
+        (at, text(NAME), placeholder), (at + 4, text(HELP), placeholder)))
+    options = plan.copy_table(OPTIONS_CONTROLS, 2 * CONTROL_BYTES, (
+        (0, text(OPTION_8), placeholder), (CONTROL_BYTES, text(OPTION_10), placeholder)))
+    layout = plan.copy_table(OPTIONS_LAYOUT, LAYOUT_BYTES, ((32, text(NAME), placeholder),))
+    popups = [plan.alloc(struct.pack('<8I', first + number, 0, 0xFFFF, 0xFFFF, 0x80, 0x273, 0x275, 0))
+              for number in (NOTICE, UNSAVED)]
+    if im.words(0x10737970 + 0x70 + POPUP_ID * 32, 8) != (PLACEHOLDER, 0, 0xFFFF, 0xFFFF, 0x80, 0x273, 0x275, 0):
+        raise ValueError('hdmi-10bit: unexpected stock popup')
+    option = place(plan, option_source(plan.hdmi10['choose'], *popups), SIZES['option'])
+    for address, new, old, name in (
+            (ADVANCED + 12, advanced, ADVANCED_CONTROLS, 'texts of the row'),
+            (OPTIONS + 8, layout, OPTIONS_LAYOUT, 'title of the option page'),
+            (OPTIONS + 12, options, OPTIONS_CONTROLS, 'texts of the options'),
+            (GEOMETRY_LITERAL, THREE_ROWS, TWO_ROWS, 'three rows on the HDMI Advanced page')):
+        plan.edit(address, word(new), 'hdmi-10bit: ' + name, word(old))
+    plan.edit(HIDE_ROW, SHOW, 'hdmi-10bit: show Output data depth', HIDE)
+    for site, entry, stock in ((CHOOSE_8, option, CHOOSE_8_STOCK), (CHOOSE_10, option + 4, CHOOSE_10_STOCK)):
+        plan.edit(site, jump(site, entry, len(stock)), 'hdmi-10bit: keep the choice in the extension', stock)
+    plan.features['hdmi_10bit_menu'].update(
+        path='HDMI > Advanced > Output data depth', texts=[hex(first + i) for i in range(len(TEXTS))],
+        option=hex(option | 1), popups=[hex(p) for p in popups], camera_verified=False)
